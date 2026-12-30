@@ -1,0 +1,10 @@
+# Configuração local com senhas: nunca publicar
+config.json
+.env
+
+__pycache__/
+*.pyc
+.venv/
+*.log
+*.insyncdl
+*.insynctmp

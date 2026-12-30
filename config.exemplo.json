@@ -1,0 +1,5 @@
+{
+  "web": {"host": "127.0.0.1", "porta": 8090, "usuario": "bancada", "senha": ""},
+  "smcr": {"url": "http://smcr-bancada.local:8080", "usuario": "", "senha": ""},
+  "tolerancia_analogica": 150
+}

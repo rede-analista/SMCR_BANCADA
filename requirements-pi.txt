@@ -1,0 +1,4 @@
+-r requirements.txt
+gpiozero>=2.0
+lgpio
+smbus2

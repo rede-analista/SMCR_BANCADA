@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bancada SMCR</title>
+<style>
+:root{color-scheme:light dark;--f:#f4f5f7;--c:#fff;--t:#1d2126;--s:#626b76;--b:#d8dce1;--a:#1f5fbf;--ok:#1b8a4b;--e:#c62828;--w:#b35c00}
+@media(prefers-color-scheme:dark){:root{--f:#15181c;--c:#1f2429;--t:#e8eaed;--s:#9aa4af;--b:#363d45;--a:#5b9bf3;--ok:#4cc27f;--e:#f0716b;--w:#f0a04b}}
+*{box-sizing:border-box}body{margin:0;background:var(--f);color:var(--t);font:15px/1.4 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 20px;background:var(--c);border-bottom:1px solid var(--b)}
+h1{font-size:18px;margin:0}h2{font-size:15px;margin:22px 0 8px}main{max-width:1200px;margin:auto;padding:0 20px 40px}
+#estado{font-weight:600;color:var(--e)}#estado.ok{color:var(--ok)}.sim{background:var(--w);color:#fff;border-radius:4px;padding:2px 8px;font-size:12px;font-weight:600}
+#soltar{margin-left:auto}.grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.cartao{background:var(--c);border:1px solid var(--b);border-radius:8px;padding:12px}.cartao.alerta{border-color:var(--e)}
+.topo{display:flex;justify-content:space-between;gap:8px}.topo b{overflow-wrap:anywhere}.sub,.leitura{color:var(--s);font-size:13px}.leitura{margin-top:8px}.leitura b{color:var(--t)}
+.boot{color:var(--w);font-weight:600}.cartao.alerta .leitura{color:var(--e)}
+.linha{display:flex;gap:6px;margin-top:10px;align-items:center}
+button,input[type=number]{font:inherit;color:inherit;background:var(--f);border:1px solid var(--b);border-radius:6px;padding:7px 10px}
+button{cursor:pointer}button:disabled,input:disabled{opacity:.45;cursor:default}button.on{background:var(--a);border-color:var(--a);color:#fff}
+.linha button{flex:1}input[type=number]{width:88px}input[type=range]{width:100%;margin-top:12px;accent-color:var(--a)}
+.nivel{font-weight:700;font-size:13px;color:var(--s)}.nivel.on{color:var(--ok)}
+#eventos{background:var(--c);border:1px solid var(--b);border-radius:8px;max-height:300px;overflow:auto;padding:8px 12px;font:13px/1.7 ui-monospace,monospace}
+#eventos .saida{color:var(--ok)}#eventos .erro{color:var(--e)}#eventos .aviso{color:var(--w)}#aviso{color:var(--e);width:100%}#aviso:empty{display:none}
+.vazio{color:var(--s)}
+</style>
+</head>
+<body>
+<header><h1>Bancada SMCR</h1>{% if simulado %}<span class="sim">MODO SIMULADO</span>{% endif %}<span id="estado">Conectando</span>
+<button id="soltar">Soltar tudo</button><div id="aviso" role="alert"></div></header>
+<main>
+<h2>Entradas digitais</h2><div class="grade" id="g-entrada"></div>
+<h2>Entradas analógicas</h2><div class="grade" id="g-analogica"></div>
+<h2>Saídas</h2><div class="grade" id="g-saida"></div>
+<h2>Eventos</h2><div id="eventos"></div>
+<h2>Fora de uso</h2><div class="vazio" id="outros"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),cartoes={};let ocupado=0;
+function el(tag,classe,texto){const e=document.createElement(tag);if(classe)e.className=classe;if(texto!=null)e.textContent=texto;return e}
+const volts=v=>(v/4095*3.3).toFixed(2).replace('.',',')+' V',nivel=v=>v==null?'?':v?'alto':'baixo';
+async function enviar(url,corpo){
+  ocupado++;
+  try{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(corpo||{})});
+    const d=await r.json();
+    if(!r.ok)$('aviso').textContent=d.erro||'Comando recusado';else{$('aviso').textContent='';mostrar(d)}
+  }catch(e){$('aviso').textContent='Sem resposta da bancada'}finally{ocupado--}
+}
+function criar(p){
+  const c=el('div','cartao'),k={raiz:c,chave:chave(p),botoes:{},ctl:[]};
+  const topo=el('div','topo');k.nome=el('b');k.nivel=el('span','nivel');topo.append(k.nome,k.nivel);
+  const sub=el('div','sub',`GPIO${p.esp} · `+(p.pi!=null?`Raspberry GPIO${p.pi}`:`DAC V${p.canal}`));
+  if(p.boot)sub.append(' · ',el('span','boot','pino de boot'));
+  c.append(topo,sub);
+  const cmd=(acao,valor)=>enviar('/api/pino/'+p.esp,{acao,valor});
+  if(p.funcao==='analogica'&&p.canal){
+    k.barra=el('input');k.barra.type='range';k.num=el('input');k.num.type='number';k.volt=el('input');k.volt.type='number';
+    k.barra.min=k.num.min=k.volt.min=0;k.barra.max=k.num.max=4095;k.volt.max=3.3;k.volt.step=0.01;
+    k.barra.value=k.num.value=k.volt.value=0;
+    k.barra.setAttribute('aria-label',`Valor do GPIO${p.esp}`);k.num.setAttribute('aria-label','Valor de 0 a 4095');k.volt.setAttribute('aria-label','Tensão em volts');
+    const por=v=>{v=Math.min(4095,Math.max(0,Math.round(v)||0));k.barra.value=k.num.value=v;k.volt.value=(v/4095*3.3).toFixed(2);return v};k.por=por;
+    k.barra.oninput=()=>por(+k.barra.value);k.barra.onchange=()=>cmd('valor',por(+k.barra.value));
+    k.num.onchange=()=>cmd('valor',por(+k.num.value));k.volt.onchange=()=>cmd('valor',por(+k.volt.value/3.3*4095));
+    const l=el('div','linha'),z=el('button','','Zerar');z.onclick=()=>{por(0);cmd('solto')};
+    l.append(k.num,k.volt,el('span','sub','V'),z);c.append(k.barra,l);k.ctl.push(k.barra,k.num,k.volt);
+  }else if(p.funcao!=='saida'){
+    const l=el('div','linha');
+    for(const[a,t]of[['alto','Alto'],['baixo','Baixo'],['solto',p.canal?'Zerar':'Solto']]){
+      const b=el('button','',t);b.onclick=()=>cmd(a);k.botoes[a]=b;if(a!=='solto')k.ctl.push(b);l.append(b)}
+    const m=el('div','linha'),n=el('input');n.type='number';n.min=5;n.max=60000;n.value=200;n.setAttribute('aria-label','Duração do pulso em ms');
+    const b=el('button','','Pulso');b.onclick=()=>cmd('pulso',Math.round(+n.value));k.ctl.push(b);
+    m.append(n,el('span','sub','ms'),b);c.append(l,m);
+  }
+  k.leitura=el('div','leitura');c.append(k.leitura);return k;
+}
+const chave=p=>[p.funcao,p.modo].join();
+function mostrar(d){
+  $('estado').textContent=d.online?'SMCR conectado':(d.erro||'SMCR fora do ar');$('estado').className=d.online?'ok':'';
+  const fora=[];
+  for(const p of d.pinos){
+    let k=cartoes[p.esp];const g=$('g-'+p.funcao);
+    if(k&&(!g||k.chave!==chave(p))){k.raiz.remove();delete cartoes[p.esp];k=null}
+    if(!g){fora.push('GPIO'+p.esp+(p.funcao==='indefinido'?' (modo não suportado)':''));continue}
+    if(!k){k=cartoes[p.esp]=criar(p);g.append(k.raiz)}
+    k.nome.textContent=p.nome||'GPIO'+p.esp;k.raiz.classList.toggle('alerta',d.online&&p.alerta);
+    for(const x of k.ctl)x.disabled=!d.online;
+    const ap=p.aplicado,L=k.leitura;L.textContent='';const par=(r,v)=>L.append(r+' ',el('b','',v));
+    if(p.funcao==='saida'){
+      const v=p.pi!=null?p.fio:p.lido;k.nivel.textContent=nivel(v).toUpperCase();k.nivel.classList.toggle('on',!!v);
+      par('No fio:',nivel(p.fio));L.append(' · ');par('SMCR:',p.lido?'acionada':'desacionada');
+      if(p.alerta)L.append(' · fio e SMCR não conferem');
+    }else if(k.barra){
+      const foco=document.activeElement;if(![k.barra,k.num,k.volt].includes(foco)&&!ocupado)k.por(ap||0);
+      par('Enviado:',`${ap||0} (${volts(ap||0)})`);L.append(' · ');par('SMCR leu:',p.lido);
+      if(p.diferenca!=null){L.append(' · ');par('Diferença:',(p.diferenca>0?'+':'')+p.diferenca)}
+    }else{
+      k.nivel.textContent=nivel(p.lido).toUpperCase();k.nivel.classList.toggle('on',!!p.lido);
+      k.botoes.alto.classList.toggle('on',ap===1);k.botoes.baixo.classList.toggle('on',ap===0);k.botoes.solto.classList.toggle('on',ap==null);
+      par('Aplicado:',ap==null?(p.canal?'0 V':'solto'):nivel(ap));L.append(' · ');par('SMCR leu:',p.lido);
+    }
+  }
+  $('outros').textContent=fora.length?'Não cadastrados no SMCR: '+fora.join(', '):'Nenhum';
+  const ev=$('eventos');if(ev.dataset.id!==String(d.eventos[0]?.id)){ev.dataset.id=d.eventos[0]?.id;
+    ev.replaceChildren(...d.eventos.map(e=>el('div',e.tipo,e.hora+'  '+e.texto)))}
+}
+$('soltar').onclick=()=>enviar('/api/soltar');
+async function ciclo(){
+  if(!ocupado)try{const r=await fetch('/api/estado');if(!r.ok)throw 0;const d=await r.json();if(!ocupado)mostrar(d)}
+  catch(e){$('estado').textContent='Bancada fora do ar';$('estado').className=''}
+  setTimeout(ciclo,500)}
+ciclo();
+</script>
+</body>
+</html>

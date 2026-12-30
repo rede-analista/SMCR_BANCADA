@@ -1,0 +1,15 @@
+# Ajuste User e WorkingDirectory antes de instalar em /etc/systemd/system/
+[Unit]
+Description=Bancada de testes do SMCR
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/SMCR_BANCADA
+ExecStart=/usr/bin/python3 -m bancada
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

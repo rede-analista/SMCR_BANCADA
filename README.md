@@ -22,7 +22,26 @@ Faz parte do ecossistema SMCR:
 - **Saída:** nível medido no fio e estado informado pelo SMCR, com aviso quando não conferem.
 - **Tempo de resposta:** cada mudança de saída mostra quantos ms passaram desde o último comando. A leitura é feita a cada 5 ms, aproximadamente.
 
-A função de cada pino é lida do próprio SMCR (`/api/pins`). Só é possível acionar pinos cadastrados lá como entrada.
+- **Identificação:** mostra os pinos e as ações programados no SMCR, com a quantidade de cada tipo e avisos de configuração.
+- **Teste automático:** testa todos os pinos e ações com um botão.
+- **Gravação pelo USB:** grava o firmware sem tocar no LittleFS.
+
+A página se monta sozinha com o que está cadastrado no SMCR e acompanha as mudanças. Só é possível acionar pinos cadastrados lá como entrada.
+
+## Teste automático
+
+| O que | Como é testado |
+|---|---|
+| Entrada digital | Alto e baixo; com pull-up ou pull-down, também solta |
+| Entrada analógica | Cinco valores, dentro de `tolerancia_analogica` |
+| Saída | Acionada pela API do SMCR e conferida no fio |
+| Ação | A origem é acionada e a saída é medida: atraso, tempo ligada, tempo desligada e desligamento |
+
+- Pinos com ação que envia Telegram, assistente ou outro módulo são **pulados**, a menos que você marque a opção na página. Se o MQTT estiver ativo no SMCR, as mudanças de estado são publicadas durante o teste.
+- As entradas ficam no nível de repouso durante o teste e são soltas no fim, também em caso de erro ou cancelamento.
+- Os comandos manuais e a gravação ficam bloqueados enquanto o teste roda.
+- O que não pode ser testado aparece como pulado, com o motivo.
+- Os tempos têm folga, porque o SMCR lê os pinos a cada 500 ms e executa as ações a cada 100 ms.
 
 ## Ligação
 
@@ -114,4 +133,4 @@ python3 -m unittest
 
 ## Próximas etapas
 
-- Teste automático de entradas, saídas e OTA antes de cada release
+- Teste do OTA e uso do teste automático antes de cada release

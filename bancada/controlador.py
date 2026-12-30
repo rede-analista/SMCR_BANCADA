@@ -3,6 +3,7 @@ import threading
 import time
 from collections import deque
 
+from .identificacao import identificar
 from .pinos import BOOT, DAC, DIGITAIS, MAXIMO, TODOS, VREF
 from .smcr import ErroSmcr
 
@@ -29,10 +30,19 @@ def funcao(cfg):
 
 
 class Controlador:
-    def __init__(self, hardware, smcr, tolerancia=150):
+    def __init__(self, hardware, smcr, tolerancia=250):
         self.hw, self.smcr, self.tolerancia = hardware, smcr, tolerancia
         self._trava = threading.RLock()
         self._parar = threading.Event()
+        self._todos = {}
+        self._acoes = []
+        self._assinatura = None
+        self.versao = 0
+        self.lido_em = 0
+        self.intervalo = 1
+        self._reler = False
+        self.teste = None
+        self.bordas = deque(maxlen=2000)
         self._cfg = {}
         self._funcoes = {}
         self._aplicado = {}
@@ -67,13 +77,19 @@ class Controlador:
     def _laco_smcr(self):
         while not self._parar.is_set():
             self.atualizar_smcr()
-            self._parar.wait(1)
+            self._parar.wait(self.intervalo)
 
     def _laco_saidas(self):
         while not self._parar.wait(0.005):
             self.amostrar_saidas()
 
+    @property
+    def testando(self):
+        return self.teste is not None and self.teste.ativo
+
     def _evento(self, texto, tipo="info"):
+        if self.testando and tipo in ("comando", "saida"):
+            return
         self._num_evento += 1
         self._eventos.appendleft({"id": self._num_evento, "hora": time.strftime("%H:%M:%S"),
                                   "texto": texto, "tipo": tipo})
@@ -86,8 +102,11 @@ class Controlador:
     # ---- leitura ----
 
     def atualizar_smcr(self):
+        pedido_em = time.monotonic()
+        reler, self._reler = self._reler, False
         try:
-            novo = self.smcr.pinos()
+            novo = self.smcr.pinos(reler)
+            acoes = self.smcr.acoes()
         except ErroSmcr as e:
             with self._trava:
                 estava = self.online
@@ -102,6 +121,12 @@ class Controlador:
             if not self.online:
                 self._evento("SMCR conectado")
             self._falhas, self._erro = 0, None
+            self.lido_em, self._todos, self._acoes = pedido_em, novo, acoes
+            assinatura = repr([{k: v for k, v in c.items() if k != "status_atual"} for c in novo.values()] + acoes)
+            if assinatura != self._assinatura:
+                self._assinatura = assinatura
+                self.versao += 1
+                self._evento(f"Configuração identificada: {len(novo)} pinos e {len(acoes)} ações")
             self._cfg = {e: novo[e] for e in TODOS if e in novo}
             for esp in TODOS:
                 f = funcao(self._cfg.get(esp))
@@ -118,8 +143,10 @@ class Controlador:
         self._divergencias.pop(esp, None)
 
     def _esperado(self, cfg):
-        # O SMCR guarda o estado lógico; com nível de acionamento 0 a saída física é invertida
-        return int(bool(cfg["status_atual"])) ^ int(cfg.get("nivel_acionamento_min", 1) == 0)
+        # Saída comum: o SMCR relê o nível físico e aplica XOR. Dreno aberto não é relido, e
+        # guarda o estado lógico, invertido quando o nível de acionamento é 0.
+        inverte = cfg.get("nivel_acionamento_min", 1) == 0 if cfg["modo"] == 12 else cfg.get("xor_logic", 0)
+        return int(bool(cfg["status_atual"])) ^ int(bool(inverte))
 
     def _conferir_saidas(self):
         for esp, fio in self._fio.items():
@@ -137,6 +164,7 @@ class Controlador:
                 self._fio[esp] = valor
                 if anterior is None or anterior == valor:
                     continue
+                self.bordas.append((time.monotonic(), esp, valor))
                 texto = f"Saída GPIO{esp} foi para {'alto' if valor else 'baixo'}"
                 if self._ultimo and time.monotonic() - self._ultimo[0] < 60:
                     ms = round((time.monotonic() - self._ultimo[0]) * 1000)
@@ -171,6 +199,8 @@ class Controlador:
         self._estimulo(f"GPIO{esp} em {texto}")
 
     def soltar_tudo(self):
+        if self.testando:
+            self.teste.cancelar()
         with self._trava:
             for esp in TODOS:
                 self._soltar(esp)
@@ -183,6 +213,8 @@ class Controlador:
     def bloquear(self, ativo):
         """Usado na gravação do firmware. Expira sozinho se quem bloqueou for interrompido."""
         with self._trava:
+            if ativo and self.testando:
+                raise ErroComando("Há um teste automático em andamento")
             if ativo:
                 self.soltar_tudo()
             self._bloqueado_ate = time.monotonic() + LIMITE_BLOQUEIO if ativo else 0
@@ -192,6 +224,8 @@ class Controlador:
         with self._trava:
             if esp not in TODOS:
                 raise ErroComando(f"GPIO{esp} não está ligado na bancada")
+            if self.testando:
+                raise ErroComando("Teste automático em andamento")
             if acao == "solto":
                 self._soltar(esp)
                 self._estimulo(f"GPIO{esp} solto" if esp in DIGITAIS else f"GPIO{esp} em 0 V")
@@ -244,6 +278,54 @@ class Controlador:
             else:
                 self._escrever(esp, anterior, f"{'alto' if anterior else 'baixo'} (fim do pulso)")
 
+    # ---- identificação e teste automático ----
+
+    def reidentificar(self):
+        """Pede a releitura completa dos pinos e ações na próxima consulta ao SMCR."""
+        self._reler = True
+
+    def identificacao(self):
+        with self._trava:
+            return {**identificar(self._todos, self._acoes), "versao": self.versao}
+
+    def iniciar_teste(self, externos=False):
+        from .autoteste import AutoTeste
+        with self._trava:
+            if self.testando:
+                raise ErroComando("Já há um teste automático em andamento")
+            if self.bloqueado:
+                raise ErroComando("Gravação do firmware em andamento")
+            if not self.online:
+                raise ErroComando("SMCR fora do ar")
+            self.soltar_tudo()
+            self._evento("Teste automático iniciado")
+            self.teste = AutoTeste(self, externos)
+            self.teste.start()
+
+    # Operações usadas pelo teste, que já confere a função de cada pino
+    def ligar_entrada(self, esp, valor):
+        with self._trava:
+            if self._funcoes.get(esp) not in ("entrada", "analogica"):
+                raise ErroComando(f"GPIO{esp} deixou de ser entrada durante o teste")
+            self._comando[esp] += 1
+            self._escrever(esp, valor, "teste")
+
+    def soltar_entrada(self, esp):
+        with self._trava:
+            self._soltar(esp)
+
+    def fio(self, esp):
+        with self._trava:
+            return self._fio.get(esp)
+
+    def status(self, gpio):
+        with self._trava:
+            return self._todos[gpio]["status_atual"] if gpio in self._todos else None
+
+    def configuracao(self):
+        with self._trava:
+            return dict(self._todos), list(self._acoes)
+
     # ---- estado para a página ----
 
     def estado(self):
@@ -263,7 +345,8 @@ class Controlador:
                     p["diferenca"] = lido - p["aplicado"]
                     p["alerta"] = abs(p["diferenca"]) > self.tolerancia
                 elif f == "entrada" and p["aplicado"] is not None:
-                    p["alerta"] = lido != p["aplicado"]
+                    p["alerta"] = lido != p["aplicado"] ^ int(bool(cfg.get("xor_logic", 0)))
                 pinos.append(p)
             return {"online": self.online, "bloqueado": self.bloqueado, "erro": self._erro, "pinos": pinos,
+                    "versao": self.versao, "teste": self.teste.estado() if self.teste else None,
                     "tolerancia": self.tolerancia, "eventos": list(self._eventos)[:60]}

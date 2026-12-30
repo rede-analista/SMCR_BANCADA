@@ -22,13 +22,24 @@ button{cursor:pointer}button:disabled,input:disabled{opacity:.45;cursor:default}
 .nivel{font-weight:700;font-size:13px;color:var(--s)}.nivel.on{color:var(--ok)}
 #eventos{background:var(--c);border:1px solid var(--b);border-radius:8px;max-height:300px;overflow:auto;padding:8px 12px;font:13px/1.7 ui-monospace,monospace}
 #eventos .saida{color:var(--ok)}#eventos .erro{color:var(--e)}#eventos .aviso{color:var(--w)}#aviso{color:var(--e);width:100%}#aviso:empty{display:none}
-.vazio{color:var(--s)}
+.vazio{color:var(--s)}.painel{background:var(--c);border:1px solid var(--b);border-radius:8px;padding:12px}
+.painel .linha{margin:0;flex-wrap:wrap}.painel .linha button{flex:none}.painel label{font-size:13px;color:var(--s)}
+.rolar{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:13px;margin-top:10px}th,td{text-align:left;padding:5px 10px 5px 0;border-bottom:1px solid var(--b);vertical-align:top}th{color:var(--s);font-weight:600}
+.ok{color:var(--ok)}.falha{color:var(--e);font-weight:600}.pulado{color:var(--s)}.av{color:var(--w)}progress{width:100%;margin-top:10px;accent-color:var(--a)}
+summary{cursor:pointer;font-weight:600}#total{font-weight:600}#conclusao{font-weight:700}
 </style>
 </head>
 <body>
 <header><h1>Bancada SMCR</h1>{% if simulado %}<span class="sim">MODO SIMULADO</span>{% endif %}<span id="estado">Conectando</span>
 <button id="soltar">Soltar tudo</button><div id="aviso" role="alert"></div></header>
 <main>
+<h2>Programado no ESP32</h2><div class="painel"><div class="linha"><span id="total">Aguardando o SMCR</span><button id="reler">Identificar de novo</button></div>
+<details><summary>Ver pinos e ações</summary><div class="rolar"><table><thead><tr><th>Pino</th><th>Nome</th><th>Tipo</th><th>Configuração</th><th>Aviso</th></tr></thead><tbody id="t-pinos"></tbody></table></div>
+<div class="rolar"><table><thead><tr><th>Ação</th><th>Tipo</th><th>Tempos</th><th>Aviso</th></tr></thead><tbody id="t-acoes"></tbody></table></div></details></div>
+<h2>Teste automático</h2><div class="painel"><div class="linha"><button id="testar">Testar todos os pinos</button>
+<label><input type="checkbox" id="externos"> Incluir pinos que enviam Telegram, assistente ou outro módulo</label></div>
+<div id="t-estado"><span id="conclusao"></span> <span id="contagem" class="sub"></span></div><progress id="barra" hidden></progress>
+<div class="rolar"><table id="t-tabela" hidden><thead><tr><th>Resultado</th><th>Pino ou ação</th><th>Teste</th><th>Detalhe</th></tr></thead><tbody id="t-result"></tbody></table></div></div>
 <h2>Entradas digitais</h2><div class="grade" id="g-entrada"></div>
 <h2>Entradas analógicas</h2><div class="grade" id="g-analogica"></div>
 <h2>Saídas</h2><div class="grade" id="g-saida"></div>
@@ -67,7 +78,7 @@ function criar(p){
   }else if(p.funcao!=='saida'){
     const l=el('div','linha');
     for(const[a,t]of[['alto','Alto'],['baixo','Baixo'],['solto',p.canal?'Zerar':'Solto']]){
-      const b=el('button','',t);b.onclick=()=>cmd(a);k.botoes[a]=b;if(a!=='solto')k.ctl.push(b);l.append(b)}
+      const b=el('button','',t);b.onclick=()=>cmd(a);k.botoes[a]=b;l.append(b)}
     const m=el('div','linha'),n=el('input');n.type='number';n.min=5;n.max=60000;n.value=200;n.setAttribute('aria-label','Duração do pulso em ms');
     const b=el('button','','Pulso');b.onclick=()=>cmd('pulso',Math.round(+n.value));k.ctl.push(b);
     m.append(n,el('span','sub','ms'),b);c.append(l,m);
@@ -76,7 +87,7 @@ function criar(p){
 }
 const chave=p=>[p.funcao,p.modo].join();
 function mostrar(d){
-  const livre=d.online&&!d.bloqueado;$('estado').textContent=d.bloqueado?'Gravando firmware: comandos bloqueados':d.online?'SMCR conectado':(d.erro||'SMCR fora do ar');$('estado').className=livre?'ok':'';
+  const t=d.teste,testando=!!(t&&t.ativo),livre=d.online&&!d.bloqueado&&!testando;identificar(d.versao);mostrarTeste(t,testando,d);$('estado').textContent=d.bloqueado?'Gravando firmware: comandos bloqueados':testando?'Teste automático em andamento':d.online?'SMCR conectado':(d.erro||'SMCR fora do ar');$('estado').className=livre?'ok':'';
   const fora=[];
   for(const p of d.pinos){
     let k=cartoes[p.esp];const g=$('g-'+p.funcao);
@@ -84,7 +95,7 @@ function mostrar(d){
     if(!g){fora.push('GPIO'+p.esp+(p.funcao==='indefinido'?' (modo não suportado)':''));continue}
     if(!k){k=cartoes[p.esp]=criar(p);g.append(k.raiz)}
     k.nome.textContent=p.nome||'GPIO'+p.esp;k.raiz.classList.toggle('alerta',d.online&&p.alerta);
-    for(const x of k.ctl)x.disabled=!livre;
+    for(const x of k.ctl)x.disabled=!livre;for(const a in k.botoes)k.botoes[a].disabled=a==='solto'?testando:!livre;
     const ap=p.aplicado,L=k.leitura;L.textContent='';const par=(r,v)=>L.append(r+' ',el('b','',v));
     if(p.funcao==='saida'){
       const v=p.pi!=null?p.fio:p.lido;k.nivel.textContent=nivel(v).toUpperCase();k.nivel.classList.toggle('on',!!v);
@@ -104,6 +115,32 @@ function mostrar(d){
   const ev=$('eventos');if(ev.dataset.id!==String(d.eventos[0]?.id)){ev.dataset.id=d.eventos[0]?.id;
     ev.replaceChildren(...d.eventos.map(e=>el('div',e.tipo,e.hora+'  '+e.texto)))}
 }
+function linha(...cs){const tr=el('tr');for(const[t,c]of cs)tr.append(el('td',c||'',t));return tr}
+let versao=null;
+async function identificar(v){
+  if(v===versao||!v)return;versao=v;
+  try{
+    const r=await fetch('/api/identificacao');if(!r.ok)throw 0;const d=await r.json();
+    $('total').textContent=`${d.pinos.length} pinos (${d.totais.map(t=>t.nome+': '+t.quantidade).join(', ')}) e ${d.acoes.length} ações`;
+    $('t-pinos').replaceChildren(...d.pinos.map(p=>linha(['GPIO'+p.gpio],[p.nome],[p.tipo],[p.detalhe],[p.avisos.join('; '),'av'])));
+    $('t-acoes').replaceChildren(...d.acoes.map(a=>linha([`GPIO${a.origem} → GPIO${a.destino}`],[a.acao],[a.tempos],[a.avisos.concat(a.externo?['envia para fora da bancada']:[]).join('; '),'av'])));
+  }catch(e){versao=null}
+}
+let feitas=-1;
+function mostrarTeste(t,testando,d){
+  const b=$('testar');b.textContent=testando?'Cancelar teste':'Testar todos os pinos';b.disabled=!testando&&(!d.online||d.bloqueado);b.dataset.acao=testando?'cancelar':'iniciar';
+  $('externos').disabled=testando;$('barra').hidden=!testando;if(!t)return;
+  $('barra').max=t.total||1;$('barra').value=t.feitos;
+  $('conclusao').textContent=testando?t.atual:t.conclusao;$('conclusao').className=testando?'':t.conclusao==='Aprovado'?'ok':'falha';
+  $('contagem').textContent=`${t.contagem.ok} ok, ${t.contagem.falha} falhas, ${t.contagem.pulado} pulados`;
+  $('t-tabela').hidden=!t.resultados.length;
+  if(t.resultados.length!==feitas||!testando){feitas=t.resultados.length;
+    const ordem={falha:0,pulado:1,ok:2},rs=testando?[...t.resultados].reverse():[...t.resultados].sort((a,b)=>ordem[a.resultado]-ordem[b.resultado]);
+    const chaveT=JSON.stringify(rs);if($('t-result').dataset.k!==chaveT){$('t-result').dataset.k=chaveT;
+      $('t-result').replaceChildren(...rs.map(r=>linha([r.resultado,r.resultado],[r.alvo],[r.item],[r.detalhe])))}}
+}
+$('testar').onclick=e=>enviar('/api/autoteste',{acao:e.target.dataset.acao,externos:$('externos').checked});
+$('reler').onclick=()=>{versao=null;enviar('/api/identificar')};
 $('soltar').onclick=()=>enviar('/api/soltar');
 async function ciclo(){
   if(!ocupado)try{const r=await fetch('/api/estado');if(!r.ok)throw 0;const d=await r.json();if(!ocupado)mostrar(d)}

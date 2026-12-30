@@ -17,7 +17,7 @@ class Config:
     smcr_url: str = ""
     smcr_usuario: str = ""
     smcr_senha: str = field(default="", repr=False)
-    tolerancia: int = 150
+    tolerancia: int = 250
 
     def validar(self):
         if self.web_host not in ("127.0.0.1", "localhost", "::1") and not self.web_senha:
@@ -42,5 +42,5 @@ def carregar(caminho):
         smcr_url=smcr.get("url", "").rstrip("/"),
         smcr_usuario=smcr.get("usuario", ""),
         smcr_senha=os.environ.get("SMCR_SENHA", smcr.get("senha", "")),
-        tolerancia=int(dados.get("tolerancia_analogica", 150)),
+        tolerancia=int(dados.get("tolerancia_analogica", 250)),
     )

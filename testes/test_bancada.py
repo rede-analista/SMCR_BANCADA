@@ -86,6 +86,7 @@ class TesteComandos(Base):
         self.c.comandar(32, "alto")
         self.sim.config[32]["modo"] = 3
         self.sim._saidas[32] = 0
+        self.sim.lista_acoes = []
         self.c.atualizar_smcr()
         self.assertNotIn(DIGITAIS[32], self.sim._acionado)
 
@@ -117,7 +118,7 @@ class TesteComandos(Base):
 
     def test_alerta_de_fiacao(self):
         self.c.amostrar_saidas()
-        self.c._fio[18] = 1
+        self.c._fio[18] = 1  # o SMCR informa 0
         for _ in range(3):
             self.c.atualizar_smcr()
         p = next(p for p in self.c.estado()["pinos"] if p["esp"] == 18)
@@ -139,10 +140,18 @@ class TesteWeb(Base):
 
 class TesteClienteSmcr(unittest.TestCase):
     def setUp(self):
+        pedidos = self.pedidos = []
+
         class Falso(BaseHTTPRequestHandler):
             def do_GET(self):
                 if self.headers.get("Authorization", "").startswith("Digest "):
-                    corpo = json.dumps({"pins": [{"pino": 32, "tipo": 1, "modo": 1, "status_atual": 0}]}).encode()
+                    pedidos.append(self.path)
+                    corpo = json.dumps({
+                        "/status/json": {"pins": [{"gpio": 32, "description": "a", "tipo": 1, "modo": 1,
+                                                   "nivel_acionamento_min": 1, "nivel_acionamento_max": 1,
+                                                   "status_atual": 1}]},
+                        "/api/pins": {"pins": [{"pino": 32, "tipo": 1, "modo": 1, "status_atual": 0}]},
+                        "/api/actions": {"actions": []}}[self.path]).encode()
                     self.send_response(200)
                 else:
                     corpo = b""
@@ -163,7 +172,13 @@ class TesteClienteSmcr(unittest.TestCase):
         self.srv.server_close()
 
     def test_digest(self):
-        self.assertEqual(list(ClienteSmcr(self.url, "u", "s").pinos()), [32])
+        cli = ClienteSmcr(self.url, "u", "s")
+        self.assertEqual(cli.pinos()[32]["status_atual"], 1)
+        cli.pinos()
+        # /api/pins altera a leitura do firmware: não pode entrar na consulta periódica
+        self.assertEqual(self.pedidos.count("/api/pins"), 1)
+        cli.pinos(reler=True)
+        self.assertEqual(self.pedidos.count("/api/pins"), 2)
         with self.assertRaises(ErroSmcr):
             ClienteSmcr(self.url).pinos()
 

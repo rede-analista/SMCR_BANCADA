@@ -47,12 +47,39 @@ def criar_app(controlador, usuario="", senha="", simulado=False):
         controlador.soltar_tudo()
         return jsonify(controlador.estado())
 
+    @app.get("/api/identificacao")
+    def identificacao():
+        return jsonify(controlador.identificacao())
+
+    @app.post("/api/identificar")
+    def reidentificar():
+        request.get_json()
+        controlador.reidentificar()
+        return jsonify(controlador.estado())
+
+    @app.post("/api/autoteste")
+    def autoteste():
+        dados = request.get_json()
+        if not isinstance(dados, dict) or dados.get("acao") not in ("iniciar", "cancelar"):
+            return jsonify(erro="Pedido inválido"), 400
+        try:
+            if dados["acao"] == "iniciar":
+                controlador.iniciar_teste(dados.get("externos") is True)
+            elif controlador.testando:
+                controlador.teste.cancelar()
+        except ErroComando as e:
+            return jsonify(erro=str(e)), 409
+        return jsonify(controlador.estado())
+
     @app.post("/api/bloqueio")
     def bloqueio():
         dados = request.get_json()
         if not isinstance(dados, dict) or type(dados.get("ativo")) is not bool:
             return jsonify(erro="Pedido inválido"), 400
-        controlador.bloquear(dados["ativo"])
+        try:
+            controlador.bloquear(dados["ativo"])
+        except ErroComando as e:
+            return jsonify(erro=str(e)), 409
         return jsonify(controlador.estado())
 
     return app

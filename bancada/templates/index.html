@@ -76,7 +76,7 @@ function criar(p){
 }
 const chave=p=>[p.funcao,p.modo].join();
 function mostrar(d){
-  $('estado').textContent=d.online?'SMCR conectado':(d.erro||'SMCR fora do ar');$('estado').className=d.online?'ok':'';
+  const livre=d.online&&!d.bloqueado;$('estado').textContent=d.bloqueado?'Gravando firmware: comandos bloqueados':d.online?'SMCR conectado':(d.erro||'SMCR fora do ar');$('estado').className=livre?'ok':'';
   const fora=[];
   for(const p of d.pinos){
     let k=cartoes[p.esp];const g=$('g-'+p.funcao);
@@ -84,7 +84,7 @@ function mostrar(d){
     if(!g){fora.push('GPIO'+p.esp+(p.funcao==='indefinido'?' (modo não suportado)':''));continue}
     if(!k){k=cartoes[p.esp]=criar(p);g.append(k.raiz)}
     k.nome.textContent=p.nome||'GPIO'+p.esp;k.raiz.classList.toggle('alerta',d.online&&p.alerta);
-    for(const x of k.ctl)x.disabled=!d.online;
+    for(const x of k.ctl)x.disabled=!livre;
     const ap=p.aplicado,L=k.leitura;L.textContent='';const par=(r,v)=>L.append(r+' ',el('b','',v));
     if(p.funcao==='saida'){
       const v=p.pi!=null?p.fio:p.lido;k.nivel.textContent=nivel(v).toUpperCase();k.nivel.classList.toggle('on',!!v);

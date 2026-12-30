@@ -47,4 +47,12 @@ def criar_app(controlador, usuario="", senha="", simulado=False):
         controlador.soltar_tudo()
         return jsonify(controlador.estado())
 
+    @app.post("/api/bloqueio")
+    def bloqueio():
+        dados = request.get_json()
+        if not isinstance(dados, dict) or type(dados.get("ativo")) is not bool:
+            return jsonify(erro="Pedido inválido"), 400
+        controlador.bloquear(dados["ativo"])
+        return jsonify(controlador.estado())
+
     return app

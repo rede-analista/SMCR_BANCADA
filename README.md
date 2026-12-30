@@ -49,7 +49,7 @@ Abra `http://127.0.0.1:8090`.
 No Raspberry Pi OS, ative o I2C em `sudo raspi-config` (Interface Options) e deixe o SPI desativado, porque os pinos dele são usados na bancada.
 
 ```bash
-sudo apt install git python3-flask python3-requests python3-gpiozero python3-lgpio python3-smbus2
+sudo apt install git python3-flask python3-requests python3-gpiozero python3-lgpio python3-smbus2 esptool
 git clone https://github.com/rede-analista/SMCR_BANCADA.git
 cd SMCR_BANCADA
 cp config.exemplo.json config.json
@@ -73,6 +73,33 @@ python3 -m bancada
 
 Para iniciar com o sistema, ajuste e instale `systemd/smcr-bancada.service`.
 
+## Gravar o firmware pelo USB
+
+Com o ESP32 no USB do Raspberry e os arquivos da versão na mesma pasta:
+
+```bash
+python3 -m bancada.gravar SMCR_v2.3.67_firmware.bin
+```
+
+O comando:
+
+1. Confere o arquivo e, se existir, o `checksums.sha256`.
+2. Solta e bloqueia os pinos na página da bancada.
+3. Lê a tabela de partições do ESP32 e recusa se for diferente da usada na versão.
+4. Grava só o `app0` e limpa o `otadata`, para o ESP32 iniciar pela versão gravada mesmo depois de um OTA.
+5. Compara o MD5 do LittleFS e do NVS antes e depois.
+6. Reinicia, procura panes na serial e confere a versão pela rede, se `smcr.url` estiver configurado.
+
+Termina com `OK` ou `REPROVADO` e o motivo.
+
+| Opção | Uso |
+|---|---|
+| `--conferir` | Mostra o que seria gravado, sem gravar (o ESP32 é reiniciado) |
+| `--porta /dev/ttyUSB0` | Escolhe a porta, se houver mais de uma |
+| `--inicial` | ESP32 novo, ainda sem partição de arquivos: grava também o bootloader e a tabela de partições |
+
+**O LittleFS nunca é gravado nem apagado.** O programa não usa `erase_flash` nem `uploadfs`, e toda escrita fora da área do programa é bloqueada.
+
 ## Segurança
 
 - O `config.json` está no `.gitignore`. **Nunca publique esse arquivo.**
@@ -87,5 +114,4 @@ python3 -m unittest
 
 ## Próximas etapas
 
-- Gravar o firmware pelo USB, sem tocar no LittleFS
 - Teste automático de entradas, saídas e OTA antes de cada release

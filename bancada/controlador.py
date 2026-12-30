@@ -9,6 +9,7 @@ from .smcr import ErroSmcr
 DIGITAL, ANALOGICO = 1, 192
 MODOS_ENTRADA, MODOS_SAIDA = (1, 5, 9), (3, 12)
 FALHAS_PARA_OFFLINE = 3
+LIMITE_BLOQUEIO = 300
 
 
 class ErroComando(Exception):
@@ -39,6 +40,7 @@ class Controlador:
         self._divergencias = {}
         self._comando = dict.fromkeys(TODOS, 0)
         self._ultimo = None
+        self._bloqueado_ate = 0
         self._falhas = FALHAS_PARA_OFFLINE
         self._erro = "Aguardando o SMCR"
         self._eventos = deque(maxlen=200)
@@ -174,6 +176,18 @@ class Controlador:
                 self._soltar(esp)
             self._estimulo("Todos os pinos soltos")
 
+    @property
+    def bloqueado(self):
+        return time.monotonic() < self._bloqueado_ate
+
+    def bloquear(self, ativo):
+        """Usado na gravação do firmware. Expira sozinho se quem bloqueou for interrompido."""
+        with self._trava:
+            if ativo:
+                self.soltar_tudo()
+            self._bloqueado_ate = time.monotonic() + LIMITE_BLOQUEIO if ativo else 0
+            self._evento("Comandos bloqueados: gravação do firmware" if ativo else "Comandos liberados", "aviso")
+
     def comandar(self, esp, acao, valor=None):
         with self._trava:
             if esp not in TODOS:
@@ -182,6 +196,8 @@ class Controlador:
                 self._soltar(esp)
                 self._estimulo(f"GPIO{esp} solto" if esp in DIGITAIS else f"GPIO{esp} em 0 V")
                 return
+            if self.bloqueado:
+                raise ErroComando("Gravação do firmware em andamento")
             if not self.online:
                 raise ErroComando("SMCR fora do ar: sem confirmar a função do pino, só é possível soltar")
             f = self._funcoes.get(esp)
@@ -249,5 +265,5 @@ class Controlador:
                 elif f == "entrada" and p["aplicado"] is not None:
                     p["alerta"] = lido != p["aplicado"]
                 pinos.append(p)
-            return {"online": self.online, "erro": self._erro, "pinos": pinos,
+            return {"online": self.online, "bloqueado": self.bloqueado, "erro": self._erro, "pinos": pinos,
                     "tolerancia": self.tolerancia, "eventos": list(self._eventos)[:60]}

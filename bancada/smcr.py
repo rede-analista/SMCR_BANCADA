@@ -16,6 +16,19 @@ class ClienteSmcr:
         # Sem seguir redirecionamento, para a senha nunca ir a outro endereço
         return self._sessao.get(self._url + caminho, timeout=2, allow_redirects=False)
 
+    def saude(self):
+        """Versão e tempo ligado, em ms. Esta rota do SMCR não pede senha."""
+        try:
+            r = requests.post(self._url + "/api/healthcheck", timeout=2, allow_redirects=False)
+            if r.status_code != 200:
+                raise ErroSmcr(f"SMCR respondeu HTTP {r.status_code}")
+            d = r.json()
+            return {"versao": str(d["firmware"]), "uptime": int(d["uptime"])}
+        except requests.RequestException as e:
+            raise ErroSmcr(f"SMCR não respondeu ({type(e).__name__})") from None
+        except (ValueError, KeyError, TypeError):
+            raise ErroSmcr("Resposta inesperada do SMCR") from None
+
     def pinos(self):
         """Devolve {gpio: configuração e status} dos pinos cadastrados no SMCR."""
         if not self._url:

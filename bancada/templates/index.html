@@ -33,6 +33,9 @@ summary{cursor:pointer;font-weight:600}#total{font-weight:600}#conclusao{font-we
 <header><h1>Bancada SMCR</h1>{% if simulado %}<span class="sim">MODO SIMULADO</span>{% endif %}<span id="estado">Conectando</span>
 <button id="soltar">Soltar tudo</button><div id="aviso" role="alert"></div></header>
 <main>
+<h2>Sem ESP32</h2><div class="painel"><div class="linha"><button id="avulso">Ligar modo sem ESP32</button>
+<button id="t-pinos-pi" disabled>Testar pinos do Raspberry</button><label>Tempo em cada nível <input type="number" id="t-ms" min="50" max="5000" value="300"> ms</label>
+<a href="/api/log">Baixar log</a></div><div class="sub">Aciona os pinos do Raspberry e relê o próprio pino. Use só com o ESP32 desconectado.</div></div>
 <h2>Programado no ESP32</h2><div class="painel"><div class="linha"><span id="total">Aguardando o SMCR</span><button id="reler">Identificar de novo</button></div>
 <details><summary>Ver pinos e ações</summary><div class="rolar"><table><thead><tr><th>Pino</th><th>Nome</th><th>Tipo</th><th>Configuração</th><th>Aviso</th></tr></thead><tbody id="t-pinos"></tbody></table></div>
 <div class="rolar"><table><thead><tr><th>Ação</th><th>Tipo</th><th>Tempos</th><th>Aviso</th></tr></thead><tbody id="t-acoes"></tbody></table></div></details></div>
@@ -87,14 +90,16 @@ function criar(p){
 }
 const chave=p=>[p.funcao,p.modo].join();
 function mostrar(d){
-  const t=d.teste,testando=!!(t&&t.ativo),livre=d.online&&!d.bloqueado&&!testando;identificar(d.versao);mostrarTeste(t,testando,d);$('estado').textContent=d.bloqueado?'Gravando firmware: comandos bloqueados':testando?'Teste automático em andamento':d.online?'SMCR conectado':(d.erro||'SMCR fora do ar');$('estado').className=livre?'ok':'';
+  const t=d.teste,testando=!!(t&&t.ativo),livre=(d.online||d.avulso)&&!d.bloqueado&&!testando;identificar(d.versao);mostrarTeste(t,testando,d);$('estado').textContent=d.bloqueado?'Gravando firmware: comandos bloqueados':testando?'Teste automático em andamento':d.avulso?'Modo sem ESP32':d.online?'SMCR conectado':(d.erro||'SMCR fora do ar');$('estado').className=livre?'ok':'';
+  $('avulso').textContent=d.avulso?'Desligar modo sem ESP32':'Ligar modo sem ESP32';$('avulso').dataset.ativo=d.avulso?'1':'';
+  $('avulso').disabled=!d.avulso&&(d.online||d.bloqueado||testando);$('t-pinos-pi').disabled=$('t-ms').disabled=!d.avulso||testando;
   const fora=[];
   for(const p of d.pinos){
     let k=cartoes[p.esp];const g=$('g-'+p.funcao);
     if(k&&(!g||k.chave!==chave(p))){k.raiz.remove();delete cartoes[p.esp];k=null}
     if(!g){fora.push('GPIO'+p.esp+(p.funcao==='indefinido'?' (modo não suportado)':''));continue}
     if(!k){k=cartoes[p.esp]=criar(p);g.append(k.raiz)}
-    k.nome.textContent=p.nome||'GPIO'+p.esp;k.raiz.classList.toggle('alerta',d.online&&p.alerta);
+    k.nome.textContent=p.nome||'GPIO'+p.esp;k.raiz.classList.toggle('alerta',(d.online||d.avulso)&&p.alerta);
     for(const x of k.ctl)x.disabled=!livre;for(const a in k.botoes)k.botoes[a].disabled=a==='solto'?testando:!livre;
     const ap=p.aplicado,L=k.leitura;L.textContent='';const par=(r,v)=>L.append(r+' ',el('b','',v));
     if(p.funcao==='saida'){
@@ -103,15 +108,15 @@ function mostrar(d){
       if(p.alerta)L.append(' · fio e SMCR não conferem');
     }else if(k.barra){
       const foco=document.activeElement;if(![k.barra,k.num,k.volt].includes(foco)&&!ocupado)k.por(ap||0);
-      par('Enviado:',`${ap||0} (${volts(ap||0)})`);L.append(' · ');par('SMCR leu:',p.lido);
+      par('Enviado:',`${ap||0} (${volts(ap||0)})`);if(!d.avulso){L.append(' · ');par('SMCR leu:',p.lido)}
       if(p.diferenca!=null){L.append(' · ');par('Diferença:',(p.diferenca>0?'+':'')+p.diferenca)}
     }else{
-      k.nivel.textContent=nivel(p.lido).toUpperCase();k.nivel.classList.toggle('on',!!p.lido);
+      k.nivel.textContent=nivel(d.avulso?p.fio:p.lido).toUpperCase();k.nivel.classList.toggle('on',!!(d.avulso?p.fio:p.lido));
       k.botoes.alto.classList.toggle('on',ap===1);k.botoes.baixo.classList.toggle('on',ap===0);k.botoes.solto.classList.toggle('on',ap==null);
-      par('Aplicado:',ap==null?(p.canal?'0 V':'solto'):nivel(ap));L.append(' · ');par('SMCR leu:',p.lido);
+      par('Aplicado:',ap==null?(p.canal?'0 V':'solto'):nivel(ap));L.append(' · ');if(d.avulso)par('Pino leu:',nivel(p.fio)+(ap==null?' (flutuando)':''));else par('SMCR leu:',p.lido);
     }
   }
-  $('outros').textContent=fora.length?'Não cadastrados no SMCR: '+fora.join(', '):'Nenhum';
+  $('outros').textContent=d.avulso?'Nenhum':fora.length?'Não cadastrados no SMCR: '+fora.join(', '):'Nenhum';
   const ev=$('eventos');if(ev.dataset.id!==String(d.eventos[0]?.id)){ev.dataset.id=d.eventos[0]?.id;
     ev.replaceChildren(...d.eventos.map(e=>el('div',e.tipo,e.hora+'  '+e.texto)))}
 }
@@ -141,6 +146,9 @@ function mostrarTeste(t,testando,d){
 }
 $('testar').onclick=e=>enviar('/api/autoteste',{acao:e.target.dataset.acao,externos:$('externos').checked});
 $('reler').onclick=()=>{versao=null;enviar('/api/identificar')};
+$('avulso').onclick=e=>{const ligar=!e.target.dataset.ativo;
+  if(!ligar||confirm('O ESP32 está desconectado dos pinos do Raspberry?'))enviar('/api/avulso',{ativo:ligar})};
+$('t-pinos-pi').onclick=()=>enviar('/api/autoteste',{acao:'pinos',ms:Math.round(+$('t-ms').value)});
 $('soltar').onclick=()=>enviar('/api/soltar');
 async function ciclo(){
   if(!ocupado)try{const r=await fetch('/api/estado');if(!r.ok)throw 0;const d=await r.json();if(!ocupado)mostrar(d)}

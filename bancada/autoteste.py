@@ -44,16 +44,20 @@ class AutoTeste(threading.Thread):
 
     def _registrar(self, alvo, item, resultado, detalhe=""):
         self.resultados.append({"alvo": alvo, "item": item, "resultado": resultado, "detalhe": detalhe})
+        self.c.registrar(f"{alvo} | {item} | {resultado} | {detalhe}", "teste")
+
+    def _verificar(self):
+        if self._cancelado.is_set():
+            raise Interrompido("cancelado")
+        if not self.c.online:
+            raise Interrompido("o SMCR parou de responder")
+        if self.c.versao != self.versao:
+            raise Interrompido("a configuração do SMCR mudou durante o teste")
 
     def _dormir(self, s):
         fim = time.monotonic() + s
         while True:
-            if self._cancelado.is_set():
-                raise Interrompido("cancelado")
-            if not self.c.online:
-                raise Interrompido("o SMCR parou de responder")
-            if self.c.versao != self.versao:
-                raise Interrompido("a configuração do SMCR mudou durante o teste")
+            self._verificar()
             falta = fim - time.monotonic()
             if falta <= 0:
                 return

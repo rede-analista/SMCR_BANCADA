@@ -25,6 +25,9 @@ class Simulador:
     def __init__(self):
         self._trava = threading.RLock()
         self._acionado = {}
+        self._pull = {}
+        self.presos = {}   # defeito: GPIO do Raspberry -> nível fixo
+        self.curtos = []   # defeito: pares de GPIOs do Raspberry encostados
         self._dac = [0, 0, 0, 0]
         self.online = True
         self.fios_soltos = set()   # defeito: GPIOs do ESP32 sem contato
@@ -90,9 +93,22 @@ class Simulador:
     def soltar(self, pi, pull_up=False):
         with self._trava:
             self._acionado.pop(pi, None)
+            self._pull.pop(pi, None)
+
+    def puxar(self, pi, alto):
+        with self._trava:
+            self._acionado.pop(pi, None)
+            self._pull[pi] = int(alto)
 
     def ler(self, pi):
         with self._trava:
+            if pi in self.presos:
+                return self.presos[pi]
+            if pi in self._acionado:
+                return self._acionado[pi]
+            if pi in self._pull:
+                ligados = [self._acionado[x] for par in self.curtos if pi in par for x in par if x in self._acionado]
+                return ligados[0] if ligados else self._pull[pi]
             self._avancar()
             esp = next(e for e, p in DIGITAIS.items() if p == pi)
             return 0 if esp in self.fios_soltos else self._saidas.get(esp, self._acionado.get(pi) or 0)

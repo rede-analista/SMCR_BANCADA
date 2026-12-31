@@ -1,4 +1,5 @@
 """Regras da bancada: o que pode ser acionado, leitura do SMCR e registro de eventos."""
+import logging
 import threading
 import time
 from collections import deque
@@ -11,6 +12,8 @@ DIGITAL, ANALOGICO = 1, 192
 MODOS_ENTRADA, MODOS_SAIDA = (1, 5, 9), (3, 12)
 FALHAS_PARA_OFFLINE = 3
 LIMITE_BLOQUEIO = 300
+
+registro = logging.getLogger("bancada.registro")
 
 
 class ErroComando(Exception):
@@ -42,6 +45,7 @@ class Controlador:
         self.intervalo = 1
         self._reler = False
         self.teste = None
+        self.avulso = False
         self.bordas = deque(maxlen=2000)
         self._cfg = {}
         self._funcoes = {}
@@ -87,9 +91,13 @@ class Controlador:
     def testando(self):
         return self.teste is not None and self.teste.ativo
 
+    def registrar(self, texto, tipo="info"):
+        registro.info("%-7s %s", tipo, texto)
+
     def _evento(self, texto, tipo="info"):
         if self.testando and tipo in ("comando", "saida"):
             return
+        self.registrar(texto, tipo)
         self._num_evento += 1
         self._eventos.appendleft({"id": self._num_evento, "hora": time.strftime("%H:%M:%S"),
                                   "texto": texto, "tipo": tipo})
@@ -118,6 +126,8 @@ class Controlador:
                         self._soltar(esp)
             return
         with self._trava:
+            if self.avulso:
+                self._sair_avulso("Um SMCR respondeu: modo sem ESP32 desligado e pinos soltos")
             if not self.online:
                 self._evento("SMCR conectado")
             self._falhas, self._erro = 0, None
@@ -156,6 +166,8 @@ class Controlador:
 
     def amostrar_saidas(self):
         with self._trava:
+            if self.avulso:
+                return
             for esp, f in self._funcoes.items():
                 if f != "saida" or esp not in DIGITAIS:
                     continue
@@ -190,12 +202,14 @@ class Controlador:
         if esp in DIGITAIS:
             self.hw.nivel(DIGITAIS[esp], valor)
         else:
-            bruto = valor if self._funcoes[esp] == "analogica" else valor * MAXIMO
+            bruto = valor if self._funcao(esp) == "analogica" else valor * MAXIMO
             try:
                 self.hw.dac(DAC[esp], bruto)
             except OSError as e:
                 raise ErroComando(f"Falha no DAC: {e}") from None
         self._aplicado[esp] = valor
+        if self.avulso and esp in DIGITAIS:
+            texto += f" (Raspberry GPIO{DIGITAIS[esp]}, pino leu {'alto' if self.hw.ler(DIGITAIS[esp]) else 'baixo'})"
         self._estimulo(f"GPIO{esp} em {texto}")
 
     def soltar_tudo(self):
@@ -215,10 +229,64 @@ class Controlador:
         with self._trava:
             if ativo and self.testando:
                 raise ErroComando("Há um teste automático em andamento")
-            if ativo:
+            if ativo and self.avulso:
+                self._sair_avulso("Modo sem ESP32 desligado para a gravação do firmware")
+            elif ativo:
                 self.soltar_tudo()
             self._bloqueado_ate = time.monotonic() + LIMITE_BLOQUEIO if ativo else 0
             self._evento("Comandos bloqueados: gravação do firmware" if ativo else "Comandos liberados", "aviso")
+
+    # ---- modo sem ESP32 ----
+
+    def _funcao(self, esp):
+        if self.avulso:
+            return "analogica" if esp in DAC else "entrada"
+        return self._funcoes.get(esp)
+
+    def _sair_avulso(self, texto):
+        self.soltar_tudo()
+        self.avulso = False
+        self._evento(texto, "aviso")
+
+    def definir_avulso(self, ativo):
+        """Libera todos os pinos sem consultar o SMCR. Só com o ESP32 desconectado."""
+        with self._trava:
+            if ativo == self.avulso:
+                return
+            if not ativo:
+                self._sair_avulso("Modo sem ESP32 desligado")
+                return
+            if self.testando:
+                raise ErroComando("Teste automático em andamento")
+            if self.bloqueado:
+                raise ErroComando("Gravação do firmware em andamento")
+            if self.online:
+                raise ErroComando("O SMCR está conectado: o modo sem ESP32 só pode ser usado com ele desligado")
+            self.soltar_tudo()
+            # Zeradas para o SMCR ser identificado do início quando voltar
+            self._cfg, self._funcoes, self._fio, self._divergencias = {}, {}, {}, {}
+            self.avulso = True
+            self._evento("Modo sem ESP32 ligado: todos os pinos liberados", "aviso")
+
+    def hw_avulso(self, operacao, *args):
+        with self._trava:
+            if not self.avulso:
+                raise ErroComando("o modo sem ESP32 foi desligado")
+            return getattr(self.hw, operacao)(*args)
+
+    def testar_pinos(self, ms=300):
+        from .testepinos import TestePinos
+        with self._trava:
+            if not self.avulso:
+                raise ErroComando("Ligue o modo sem ESP32 antes")
+            if self.testando:
+                raise ErroComando("Já há um teste em andamento")
+            if type(ms) is not int or not 50 <= ms <= 5000:
+                raise ErroComando("O tempo em cada nível deve ser um inteiro de 50 a 5000 ms")
+            self.soltar_tudo()
+            self._evento(f"Teste dos pinos do Raspberry iniciado, {ms} ms em cada nível")
+            self.teste = TestePinos(self, ms)
+            self.teste.start()
 
     def comandar(self, esp, acao, valor=None):
         with self._trava:
@@ -232,9 +300,9 @@ class Controlador:
                 return
             if self.bloqueado:
                 raise ErroComando("Gravação do firmware em andamento")
-            if not self.online:
+            if not self.online and not self.avulso:
                 raise ErroComando("SMCR fora do ar: sem confirmar a função do pino, só é possível soltar")
-            f = self._funcoes.get(esp)
+            f = self._funcao(esp)
             if f not in ("entrada", "analogica"):
                 raise ErroComando(f"GPIO{esp} não está cadastrado como entrada no SMCR")
             if f == "analogica" and esp in DAC:
@@ -255,10 +323,13 @@ class Controlador:
     def _pulso(self, esp, ms):
         if type(ms) is not int or not 5 <= ms <= 60000:
             raise ErroComando("Duração do pulso deve ser um inteiro de 5 a 60000 ms")
-        cfg = self._cfg[esp]
-        ativo = 1 if cfg["tipo"] == ANALOGICO else \
-            (int(cfg.get("nivel_acionamento_min", 1)) ^ int(cfg.get("xor_logic", 0))) & 1
         anterior = self._aplicado.get(esp)
+        if self.avulso:
+            ativo = int(anterior != 1)
+        else:
+            cfg = self._cfg[esp]
+            ativo = 1 if cfg["tipo"] == ANALOGICO else \
+                (int(cfg.get("nivel_acionamento_min", 1)) ^ int(cfg.get("xor_logic", 0))) & 1
         if anterior == ativo:
             raise ErroComando("O pino já está no nível de acionamento; mude o nível antes do pulso")
         self._comando[esp] += 1
@@ -333,13 +404,17 @@ class Controlador:
             pinos = []
             for esp in TODOS:
                 cfg = self._cfg.get(esp)
-                f = self._funcoes.get(esp, "nao_cadastrado")
+                f = self._funcao(esp) or "nao_cadastrado"
                 lido = cfg["status_atual"] if cfg else None
                 p = {"esp": esp, "pi": DIGITAIS.get(esp), "canal": "ABCD"[DAC[esp]] if esp in DAC else None,
                      "boot": esp in BOOT, "funcao": f, "nome": cfg["nome"] if cfg else "",
                      "modo": cfg["modo"] if cfg else None, "aplicado": self._aplicado.get(esp),
                      "lido": lido, "fio": self._fio.get(esp), "alerta": False}
-                if f == "saida" and esp in DIGITAIS:
+                if self.avulso:
+                    if esp in DIGITAIS and not self.testando:
+                        p["fio"] = self.hw.ler(DIGITAIS[esp])
+                        p["alerta"] = p["aplicado"] is not None and p["fio"] != p["aplicado"]
+                elif f == "saida" and esp in DIGITAIS:
                     p["alerta"] = self._divergencias.get(esp, 0) >= 3
                 elif f == "analogica" and esp in DAC and p["aplicado"] is not None:
                     p["diferenca"] = lido - p["aplicado"]
@@ -347,6 +422,6 @@ class Controlador:
                 elif f == "entrada" and p["aplicado"] is not None:
                     p["alerta"] = lido != p["aplicado"] ^ int(bool(cfg.get("xor_logic", 0)))
                 pinos.append(p)
-            return {"online": self.online, "bloqueado": self.bloqueado, "erro": self._erro, "pinos": pinos,
+            return {"online": self.online, "avulso": self.avulso, "bloqueado": self.bloqueado, "erro": self._erro, "pinos": pinos,
                     "versao": self.versao, "teste": self.teste.estado() if self.teste else None,
                     "tolerancia": self.tolerancia, "eventos": list(self._eventos)[:60]}

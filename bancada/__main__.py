@@ -1,11 +1,14 @@
 import argparse
 import logging
+import logging.handlers
 import signal
 import sys
 
 from .config import ErroConfig, carregar
 from .controlador import Controlador
 from .web import criar_app
+
+ARQUIVO_LOG = "bancada.log"
 
 
 def main():
@@ -30,6 +33,12 @@ def main():
         except Exception as e:
             sys.exit(f"Erro ao abrir os GPIOs: {e}\nFora do Raspberry, use --simulado.")
         smcr = ClienteSmcr(cfg.smcr_url, cfg.smcr_usuario, cfg.smcr_senha)
+    registro = logging.getLogger("bancada.registro")
+    registro.setLevel(logging.INFO)
+    registro.propagate = False
+    arquivo = logging.handlers.RotatingFileHandler(ARQUIVO_LOG, maxBytes=1_000_000, backupCount=5, encoding="utf-8")
+    arquivo.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+    registro.addHandler(arquivo)
     controlador = Controlador(hardware, smcr, cfg.tolerancia)
     controlador.iniciar()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
@@ -37,7 +46,7 @@ def main():
     porta = args.porta or cfg.web_porta
     print(f"Bancada em http://{cfg.web_host}:{porta}" + (" (modo simulado)" if args.simulado else ""), flush=True)
     try:
-        criar_app(controlador, cfg.web_usuario, cfg.web_senha, args.simulado).run(cfg.web_host, porta, threaded=True)
+        criar_app(controlador, cfg.web_usuario, cfg.web_senha, args.simulado, ARQUIVO_LOG).run(cfg.web_host, porta, threaded=True)
     finally:
         controlador.encerrar()
 

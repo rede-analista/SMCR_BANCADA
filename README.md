@@ -13,7 +13,7 @@ Faz parte do ecossistema SMCR:
 | [SMCR_HA](https://github.com/rede-analista/SMCR_HA) | Add-on para Home Assistant |
 | **SMCR_BANCADA** | Este repositório — bancada de testes |
 
-> **Situação:** testado no modo simulado e com GPIOs simulados. Ainda não foi testado com o Raspberry e o ESP32 ligados.
+> **Situação:** testado no modo simulado e em um Raspberry Pi 3B sem o ESP32. Ainda não foi testado com o ESP32 ligado.
 
 ## Recursos
 
@@ -24,9 +24,11 @@ Faz parte do ecossistema SMCR:
 
 - **Identificação:** mostra os pinos e as ações programados no SMCR, com a quantidade de cada tipo e avisos de configuração.
 - **Teste automático:** testa todos os pinos e ações com um botão.
+- **Modo sem ESP32:** aciona e testa os pinos do próprio Raspberry, antes de montar as ligações.
+- **Log:** comandos e resultados dos testes ficam em `bancada.log`, que pode ser baixado pela página.
 - **Gravação pelo USB:** grava o firmware sem tocar no LittleFS.
 
-A página se monta sozinha com o que está cadastrado no SMCR e acompanha as mudanças. Só é possível acionar pinos cadastrados lá como entrada.
+A página se monta sozinha com o que está cadastrado no SMCR e acompanha as mudanças. Só é possível acionar pinos cadastrados lá como entrada, exceto no modo sem ESP32.
 
 ## Teste automático
 
@@ -42,6 +44,17 @@ A página se monta sozinha com o que está cadastrado no SMCR e acompanha as mud
 - Os comandos manuais e a gravação ficam bloqueados enquanto o teste roda.
 - O que não pode ser testado aparece como pulado, com o motivo.
 - Os tempos têm folga, porque o SMCR lê os pinos a cada 500 ms e executa as ações a cada 100 ms.
+
+## Modo sem ESP32
+
+Libera todos os pinos sem consultar o SMCR, para conferir o Raspberry com multímetro ou LED. **Use só com o ESP32 desconectado:** ligado, um pino dele configurado como saída entraria em curto com o do Raspberry.
+
+- Só liga com o SMCR fora do ar. Se um SMCR responder, o modo é desligado e os pinos são soltos.
+- **Testar pinos do Raspberry** põe cada pino em alto e baixo e relê o nível, além de procurar curto com outro pino. Pino preso em um nível é reprovado sem ser acionado.
+- A releitura é feita pelo próprio Raspberry: não prova que o sinal chega à outra ponta do fio.
+- No DAC, o teste confirma só que ele aceitou os valores; a tensão precisa ser medida com multímetro.
+
+O `bancada.log` guarda data e hora de cada comando e resultado, em até 6 arquivos de 1 MB. O download traz os dois mais recentes.
 
 ## Ligação
 

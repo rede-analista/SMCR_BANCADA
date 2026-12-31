@@ -38,6 +38,10 @@ class Raspberry:
         else:
             self._trocar(pi, lambda: self._Entrada(pi, pull_up=None, active_state=True))
 
+    def puxar(self, pi, alto):
+        """Entrada com pull-up ou pull-down interno, para saber se o pino está livre."""
+        self._trocar(pi, lambda: self._Entrada(pi, pull_up=alto))
+
     def ler(self, pi):
         d = self._disp[pi]
         # Com pull_up=True o gpiozero inverte .value; aqui interessa o nível elétrico
